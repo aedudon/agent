@@ -422,6 +422,7 @@ class Site(Base):
     @step("Upload Site Backup to S3")
     def upload_offsite_backup(self, backup_files, offsite):
         import boto3
+        from botocore.config import Config
 
         offsite_files = {}
         bucket, auth, prefix = (
@@ -429,21 +430,24 @@ class Site(Base):
             offsite["auth"],
             offsite["path"],
         )
-        region = auth.get("REGION")
+        kwargs = {
+            "aws_access_key_id": auth["ACCESS_KEY"],
+            "aws_secret_access_key": auth["SECRET_KEY"],
+        }
 
-        if region:
-            s3 = boto3.client(
-                "s3",
-                aws_access_key_id=auth["ACCESS_KEY"],
-                aws_secret_access_key=auth["SECRET_KEY"],
-                region_name=region,
+        if region := auth.get("REGION"):
+            kwargs["region_name"] = region
+
+        if endpoint := auth.get("ENDPOINT_URL"):
+            kwargs["endpoint_url"] = endpoint
+            kwargs["config"] = Config(
+                signature_version="s3v4",
+                s3={"addressing_style": auth.get("ADDRESSING_STYLE") or "path"},
             )
-        else:
-            s3 = boto3.client(
-                "s3",
-                aws_access_key_id=auth["ACCESS_KEY"],
-                aws_secret_access_key=auth["SECRET_KEY"],
-            )
+        elif auth.get("PROVIDER") == "S3 Compatible":
+            raise ValueError("Missing S3 Compatible endpoint URL")
+
+        s3 = boto3.client("s3", **kwargs)
 
         for backup_file in backup_files.values():
             file_name = backup_file["file"].split(os.sep)[-1]
